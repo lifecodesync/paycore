@@ -2,7 +2,7 @@ package com.paycore.domain;
 public class Money{
     private final long paise;
     private final String currency;
-     Money(long paise, String currency){
+    public Money(long paise, String currency){
         if(paise < 0 || currency == null || currency.isBlank()){
             throw new IllegalArgumentException("Paise cannot be negative");
         }
