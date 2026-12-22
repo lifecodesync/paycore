@@ -12,7 +12,7 @@ public class Money{
     public long getPaise(){
         return paise;
     }
-    String getCurrency(){
+    public String getCurrency(){
         return currency;
     }
     Money add(Money other){
