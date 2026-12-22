@@ -1,15 +1,15 @@
 package com.paycore.domain;
-class Money{
+public class Money{
     private final long paise;
     private final String currency;
-    Money(long paise, String currency){
+     Money(long paise, String currency){
         if(paise < 0 || currency == null || currency.isBlank()){
             throw new IllegalArgumentException("Paise cannot be negative");
         }
         this.paise = paise;
         this.currency = currency;
     }
-    long getPaise(){
+    public long getPaise(){
         return paise;
     }
     String getCurrency(){
