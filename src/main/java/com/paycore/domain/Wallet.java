@@ -1,19 +1,19 @@
 package com.paycore.domain;
-class Wallet{
+public class Wallet{
     private Money balance;
-    Wallet(Money initialBalance){
+    public Wallet(Money initialBalance){
         if(initialBalance == null){
             throw new IllegalArgumentException("REJECTED");
         }
         this.balance = initialBalance;
     }
-    synchronized Money getBalance(){
+    public synchronized Money getBalance(){
         return balance;
     }
-    synchronized void deposit(Money amount){
+    public synchronized void deposit(Money amount){
         this.balance = this.balance.add(amount);
     }
-    synchronized void withdraw(Money amount){
+    public synchronized void withdraw(Money amount){
         this.balance = this.balance.subtract(amount);
     }
 }
