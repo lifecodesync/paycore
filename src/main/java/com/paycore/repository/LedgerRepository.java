@@ -34,4 +34,23 @@ public class LedgerRepository {
             }
         }
     }
+    public boolean recordWebhook(String eventId, long paymentId) throws SQLException {
+    if (eventId == null || eventId.isBlank()) {
+        throw new IllegalArgumentException("Event ID cannot be blank");
+    }
+    String sql = "INSERT INTO processed_events (event_id, payment_id) VALUES (?, ?)";
+
+    try (Connection conn = DriverManager.getConnection(url, user, password);
+         PreparedStatement ps = conn.prepareStatement(sql)) {
+        ps.setString(1, eventId);
+        ps.setLong(2, paymentId);
+        ps.executeUpdate();
+        return true;                 
+    } catch (SQLException e) {
+        if ("23505".equals(e.getSQLState())) {
+            return false;           
+        }
+        throw e;                     
+    }
+}
 }
