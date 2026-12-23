@@ -7,13 +7,13 @@ class Wallet{
         }
         this.balance = initialBalance;
     }
-    Money getBalance(){
+    synchronized Money getBalance(){
         return balance;
     }
-    void deposit(Money amount){
+    synchronized void deposit(Money amount){
         this.balance = this.balance.add(amount);
     }
-    void withdraw(Money amount){
+    synchronized void withdraw(Money amount){
         this.balance = this.balance.subtract(amount);
     }
 }
