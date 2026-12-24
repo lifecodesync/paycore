@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS payments (
     id              BIGSERIAL PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,
+    request_fingerprint TEXT NOT NULL DEFAULT '',
     from_account_id BIGINT NOT NULL REFERENCES accounts(id),
     to_account_id   BIGINT NOT NULL REFERENCES accounts(id),
     amount_paise    BIGINT NOT NULL CHECK (amount_paise > 0),

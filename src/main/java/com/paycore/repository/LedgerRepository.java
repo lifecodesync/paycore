@@ -1,10 +1,15 @@
 package com.paycore.repository;
 
+import com.paycore.domain.TransferResult;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.HexFormat;
 
 public class LedgerRepository {
     private final String url;
@@ -19,42 +24,39 @@ public class LedgerRepository {
 
     public long getBalancePaise(long accountId) throws SQLException {
         String sql = "SELECT balance_paise FROM accounts WHERE id = ?";
-
-       
         try (Connection conn = DriverManager.getConnection(url, user, password);
              PreparedStatement ps = conn.prepareStatement(sql)) {
-
-            ps.setLong(1, accountId); 
-
+            ps.setLong(1, accountId);
             try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {     
+                if (!rs.next()) {
                     throw new IllegalArgumentException("Account not found: " + accountId);
                 }
                 return rs.getLong("balance_paise");
             }
         }
     }
-    public boolean recordWebhook(String eventId, long paymentId) throws SQLException {
-    if (eventId == null || eventId.isBlank()) {
-        throw new IllegalArgumentException("Event ID cannot be blank");
-    }
-    String sql = "INSERT INTO processed_events (event_id, payment_id) VALUES (?, ?)";
 
-    try (Connection conn = DriverManager.getConnection(url, user, password);
-         PreparedStatement ps = conn.prepareStatement(sql)) {
-        ps.setString(1, eventId);
-        ps.setLong(2, paymentId);
-        ps.executeUpdate();
-        return true;                 
-    } catch (SQLException e) {
-        if ("23505".equals(e.getSQLState())) {
-            return false;           
+    public boolean recordWebhook(String eventId, long paymentId) throws SQLException {
+        if (eventId == null || eventId.isBlank()) {
+            throw new IllegalArgumentException("Event ID cannot be blank");
         }
-        throw e;                     
+        String sql = "INSERT INTO processed_events (event_id, payment_id) VALUES (?, ?)";
+        try (Connection conn = DriverManager.getConnection(url, user, password);
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, eventId);
+            ps.setLong(2, paymentId);
+            ps.executeUpdate();
+            return true;
+        } catch (SQLException e) {
+            if ("23505".equals(e.getSQLState())) {
+                return false;
+            }
+            throw e;
+        }
     }
-}
-    public boolean transfer(String idempotencyKey, long fromId, long toId, long amountPaise, String currency)
-            throws SQLException {
+
+    public TransferResult transfer(String idempotencyKey, long fromId, long toId,
+                                   long amountPaise, String currency) throws SQLException {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new IllegalArgumentException("Idempotency key cannot be blank");
         }
@@ -68,26 +70,27 @@ public class LedgerRepository {
             throw new IllegalArgumentException("Currency must be INR or USD");
         }
 
+        String fp = fingerprint(fromId, toId, amountPaise, currency);
         long firstId = Math.min(fromId, toId);
         long secondId = Math.max(fromId, toId);
 
         try (Connection conn = DriverManager.getConnection(url, user, password)) {
-            conn.setAutoCommit(false); // BEGIN;
+            conn.setAutoCommit(false);
             try {
-                // 1. Lock both rows in deterministic order (deadlock-free across all servers)
                 lockAccount(conn, firstId);
                 lockAccount(conn, secondId);
 
-                // 2. Insert payment receipt first (UNIQUE idempotency_key stops duplicates)
                 long paymentId;
-                String insertPayment = "INSERT INTO payments (idempotency_key, from_account_id, to_account_id, amount_paise, currency, status) "
-                        + "VALUES (?, ?, ?, ?, ?, 'CAPTURED') RETURNING id";
+                String insertPayment =
+                        "INSERT INTO payments (idempotency_key, from_account_id, to_account_id, amount_paise, currency, status, request_fingerprint) "
+                        + "VALUES (?, ?, ?, ?, ?, 'CAPTURED', ?) RETURNING id";
                 try (PreparedStatement ps = conn.prepareStatement(insertPayment)) {
                     ps.setString(1, idempotencyKey);
                     ps.setLong(2, fromId);
                     ps.setLong(3, toId);
                     ps.setLong(4, amountPaise);
                     ps.setString(5, currency);
+                    ps.setString(6, fp);
                     try (ResultSet rs = ps.executeQuery()) {
                         rs.next();
                         paymentId = rs.getLong("id");
@@ -95,23 +98,21 @@ public class LedgerRepository {
                 } catch (SQLException e) {
                     if ("23505".equals(e.getSQLState())) {
                         conn.rollback();
-                        return false; // Duplicate retry -> safely ignored!
+                        String savedFp = lookupFingerprint(idempotencyKey);
+                        return fp.equals(savedFp) ? TransferResult.REPLAYED : TransferResult.CONFLICT;
                     }
                     throw e;
                 }
 
-                // 3. Update balances (DB CHECK constraint blocks negative balance)
                 updateBalance(conn, fromId, -amountPaise);
                 updateBalance(conn, toId, amountPaise);
-
-                // 4. Write permanent Double-Entry Ledger rows (DEBIT + CREDIT)
                 insertLedgerEntry(conn, paymentId, fromId, "DEBIT", amountPaise);
                 insertLedgerEntry(conn, paymentId, toId, "CREDIT", amountPaise);
 
-                conn.commit(); // COMMIT;
-                return true;
+                conn.commit();
+                return TransferResult.PROCESSED;
             } catch (Exception e) {
-                conn.rollback(); // ROLLBACK; (all-or-nothing!)
+                conn.rollback();
                 throw e;
             }
         }
@@ -147,6 +148,31 @@ public class LedgerRepository {
             ps.setString(3, entryType);
             ps.setLong(4, amountPaise);
             ps.executeUpdate();
+        }
+    }
+
+    private String fingerprint(long fromId, long toId, long amountPaise, String currency) {
+        String canonical = "TRANSFER|" + fromId + "|" + toId + "|" + amountPaise + "|" + currency;
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private String lookupFingerprint(String idempotencyKey) throws SQLException {
+        String sql = "SELECT request_fingerprint FROM payments WHERE idempotency_key = ?";
+        try (Connection conn = DriverManager.getConnection(url, user, password);
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, idempotencyKey);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalStateException("Missing payment for duplicate key: " + idempotencyKey);
+                }
+                return rs.getString("request_fingerprint");
+            }
         }
     }
 }
