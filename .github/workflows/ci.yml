@@ -1,0 +1,45 @@
+name: PayCore CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: paycore
+          POSTGRES_PASSWORD: paycore
+          POSTGRES_DB: paycore
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Apply schema and seed test accounts
+        env:
+          PGPASSWORD: paycore
+        run: |
+          psql -h localhost -p 5434 -U paycore -d paycore -f sql/schema.sql
+          psql -h localhost -p 5434 -U paycore -d paycore -c "INSERT INTO accounts (owner_name, currency, balance_paise) VALUES ('Alice', 'INR', 100000), ('Merchant', 'INR', 0);"
+
+      - name: Run all 42 JUnit & Spring integration tests
+        run: mvn test
