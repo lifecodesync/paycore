@@ -29,6 +29,7 @@ class LedgerRepositoryTest {
     @Test
     void duplicateWebhookEventIsIgnored() throws SQLException {
         LedgerRepository repo = new LedgerRepository(URL, USER, PASS);
+        repo.transfer("webhook-seed-" + UUID.randomUUID(), 1L, 2L, 100L, "INR");
         String eventId = "evt-" + UUID.randomUUID();
 
         assertTrue(repo.recordWebhook(eventId, 1L));
